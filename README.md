@@ -41,3 +41,9 @@ The installation/repair and actual package modification flows require verificati
 The app invokes the installed WinGet client and parses its command output. Source agreements may need to be accepted in a terminal before catalog queries succeed. Installers may show UI and Windows permission prompts. Microsoft Store purchases are not supported.
 
 This is an independent interface, not a Microsoft product. Microsoft's winget source and third-party dependencies are not bundled in this source repository. See [project documentation](WinGetMarket/README.md) for more details.
+
+### Package icons
+
+App cards download [package icons](https://github.com/memstechtips/package-icons) for identification. No package artwork is bundled. See [third-party notices](https://github.com/memstechtips/package-icons/blob/main/THIRD-PARTY-NOTICES).
+All Apps and other card views check the GitHub icon manifest at startup, every 15 minutes, on network changes and on Refresh. Only missing or changed images listed in the manifest are downloaded. Downloads are checked against the manifest SHA-256 and cached for this session. Offline, cards keep using available artwork or initials.
+If the primary icon is unavailable, cards check [winget-tools](https://github.com/asleepcoding/winget-tools) for extracted icons and its UniGetUI database for exact package IDs. Images may load directly from selected third-party hosts. Packages without usable artwork retain their initials.

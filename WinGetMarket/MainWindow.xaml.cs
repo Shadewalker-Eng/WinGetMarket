@@ -1,3 +1,4 @@
+using Windows.Networking.Connectivity;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -27,22 +28,102 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "WinGetMarket.ico"));
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1280, 900));
         Render(curated);
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMinutes(15);
+        timer.Tick += (_, _) => RefreshIcons();
+        timer.Start();
+        NetworkInformation.NetworkStatusChanged += NetworkChanged;
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            NetworkInformation.NetworkStatusChanged -= NetworkChanged;
+            iconRequests.Cancel();
+        };
     }
     private void Render(IEnumerable<Package> packages)
     {
         catalog = packages.ToList(); visibleCount = 60; RenderPage();
     }
     private void MoreAppsClicked(object sender, RoutedEventArgs e) { visibleCount += 60; RenderPage(); }
+    private readonly PackageIcons icons = new();
+    private readonly List<(string Id, Grid Badge)> badges = [];
+    private CancellationTokenSource iconRequests = new();
+
+    private void NetworkChanged(object sender) => DispatcherQueue.TryEnqueue(RefreshIcons);
+
+    private void ResetIconRequests()
+    {
+        iconRequests.Cancel();
+        iconRequests.Dispose();
+        iconRequests = new();
+    }
+
+    private void RefreshIcons()
+    {
+        ResetIconRequests();
+        icons.Invalidate();
+        foreach (var (id, badge) in badges)
+            _ = UpdateIcon(id, badge, iconRequests.Token);
+    }
+
+    private static void ShowIcon(Grid badge, byte[] data)
+    {
+        using var stream = new MemoryStream(data).AsRandomAccessStream();
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 96 };
+        bitmap.SetSource(stream);
+        badge.Children.Clear();
+        badge.Children.Add(new Image { Source = bitmap, Stretch = Stretch.Uniform });
+    }
+
+    private async Task UpdateIcon(string id, Grid badge, CancellationToken token)
+    {
+        try
+        {
+            if (await icons.UpdateAsync(id, token) is byte[] data && !token.IsCancellationRequested)
+                ShowIcon(badge, data);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+    }
+
+    private Grid PackageBadge(Package package)
+    {
+        var badge = new Grid { Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Left };
+        badges.Add((package.Id, badge));
+        badge.Children.Add(Initial(package));
+        try { if (icons.Local(package.Id) is byte[] data) ShowIcon(badge, data); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+        _ = UpdateIcon(package.Id, badge, iconRequests.Token);
+        return badge;
+    }
+
+    private static Border Initial(Package package)
+    {
+        return new Border
+        {
+            Width = 48, Height = 48, CornerRadius = new(12),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = new SolidColorBrush(Color.FromArgb(255, 66, 85, 139)),
+            Child = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(package.Name) ? "?" : package.Name[..1],
+                FontSize = 25, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+    }
     private void RenderPage()
     {
         UpdateAll.IsEnabled = page == "Updates" && catalog.Count > 0 && !working;
+        badges.Clear();
+        ResetIconRequests();
         Cards.Items.Clear(); var list = catalog.Take(visibleCount).ToList(); Count.Text = catalog.Count > list.Count ? $"{list.Count} of {catalog.Count} apps" : $"{catalog.Count} apps";
         MoreApps.Visibility = catalog.Count > list.Count ? Visibility.Visible : Visibility.Collapsed; Empty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var p in list)
         {
             var body = new StackPanel { Spacing = 12, Width = 246 };
-            var badge = new Border { Width = 48, Height = 48, CornerRadius = new(12), HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Color.FromArgb(255, 66, 85, 139)), Child = new TextBlock { Text = p.Name[..1], FontSize = 25, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-            body.Children.Add(badge);
+            body.Children.Add(PackageBadge(p));
             body.Children.Add(new TextBlock { Text = p.Name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             body.Children.Add(new TextBlock { Text = p.Id, FontSize = 11, Foreground = new SolidColorBrush(Colors.LightSteelBlue), TextTrimming = TextTrimming.CharacterEllipsis });
             body.Children.Add(new TextBlock { Text = p.Description, TextWrapping = TextWrapping.Wrap, Height = 58, FontSize = 13, Foreground = new SolidColorBrush(Colors.LightGray) });
@@ -181,7 +262,7 @@ public sealed partial class MainWindow : Window
         if (page == "Updates") await Load();
         if (message is not null) Tell(message, severity);
     }
-    private async void RefreshClicked(object sender, RoutedEventArgs e) => await Load();
+    private async void RefreshClicked(object sender, RoutedEventArgs e) { RefreshIcons(); await Load(); }
     private void ExploreClicked(object sender, RoutedEventArgs e) { Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(x => x.Tag?.ToString() == "Development"); }
 }
 
